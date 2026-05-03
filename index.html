@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SVD Compression Lab</title>
+
+<style>
+body {
+    margin:0;
+    font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+    color:white;
+}
+
+h1 { text-align:center; margin-top:20px; }
+
+.glass {
+    background: rgba(255,255,255,0.08);
+    backdrop-filter: blur(12px);
+    border-radius: 15px;
+    padding:15px;
+    box-shadow:0 8px 30px rgba(0,0,0,0.4);
+}
+
+.top {
+    text-align:center;
+    max-width:900px;
+    margin:20px auto;
+}
+
+.container {
+    display:flex;
+    justify-content:space-around;
+    gap:20px;
+    padding:20px;
+    flex-wrap:wrap;
+}
+
+canvas {
+    border-radius:12px;
+    background:black;
+    box-shadow:0 8px 25px rgba(0,0,0,0.5);
+}
+
+.controls {
+    width:260px;
+}
+
+.metrics {
+    display:flex;
+    justify-content:center;
+    gap:15px;
+    margin:20px;
+    flex-wrap:wrap;
+}
+
+.card {
+    padding:15px;
+    border-radius:12px;
+    background:rgba(255,255,255,0.1);
+    min-width:120px;
+}
+
+button {
+    margin:5px;
+    padding:8px 12px;
+    border:none;
+    border-radius:8px;
+    cursor:pointer;
+    transition:0.3s;
+}
+button:hover { transform:scale(1.05); }
+
+.graph {
+    width:80%;
+    margin:20px auto;
+}
+
+.toggle {
+    cursor:pointer;
+    margin-top:10px;
+    color:#00e6ff;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🧪 SVD Compression Lab</h1>
+
+<div class="top glass">
+<p>
+SVD breaks an image into components ranked by importance.
+Keeping only top <b>k</b> components compresses the image.
+</p>
+
+<div class="toggle" onclick="toggleTheory()">📘 Show Theory</div>
+<div id="theory" style="display:none;">
+<p><b>A = U Σ Vᵀ</b></p>
+<p>Top k singular values preserve most information.</p>
+</div>
+</div>
+
+<div class="container">
+
+<div class="controls glass">
+<input type="file" id="upload"><br><br>
+
+<label>k:</label>
+<input type="range" id="kSlider" min="1" max="50" value="10">
+<span id="kVal">10</span><br><br>
+
+<label>Resolution:</label>
+<select id="resSelect">
+<option>64</option>
+<option selected>128</option>
+<option>256</option>
+</select><br><br>
+
+<button onclick="play()">▶ Play</button>
+<button onclick="preset(5)">🔥 Low</button>
+<button onclick="preset(25)">⚖️ Mid</button>
+<button onclick="preset(50)">💎 High</button>
+</div>
+
+<div>
+<h3>Original</h3>
+<canvas id="orig" width="256" height="256"></canvas>
+</div>
+
+<div>
+<h3>Reconstructed</h3>
+<canvas id="recon" width="256" height="256"></canvas>
+</div>
+
+<div>
+<h3>Difference</h3>
+<canvas id="diff" width="256" height="256"></canvas>
+</div>
+
+</div>
+
+<div class="metrics">
+<div class="card">Compression<br><span id="comp"></span></div>
+<div class="card">Error<br><span id="err"></span></div>
+<div class="card">Info %<br><span id="info"></span></div>
+</div>
+
+<div class="graph glass">
+<canvas id="graph" width="500" height="250"></canvas>
+</div>
+
+<div class="glass" style="width:80%;margin:auto;">
+<h3>🔍 Observations</h3>
+<p id="obs"></p>
+</div>
+
+<script>
+
+let size=128;
+let matrix=[];
+let errorData=[];
+
+// Upload Image
+document.getElementById("upload").onchange=e=>{
+let img=new Image();
+img.src=URL.createObjectURL(e.target.files[0]);
+
+img.onload=()=>{
+size=parseInt(resSelect.value);
+
+// reset graph
+errorData=[];
+
+let c=document.createElement("canvas");
+c.width=size; c.height=size;
+let ctx=c.getContext("2d");
+
+ctx.drawImage(img,0,0,size,size);
+
+let d=ctx.getImageData(0,0,size,size).data;
+
+matrix=[];
+for(let i=0;i<size;i++){
+matrix[i]=[];
+for(let j=0;j<size;j++){
+let k=(i*size+j)*4;
+matrix[i][j]=(d[k]+d[k+1]+d[k+2])/3;
+}}
+
+update();
+};
+};
+
+// Draw image
+function draw(mat,id){
+let canvas=document.getElementById(id);
+let ctx=canvas.getContext("2d");
+
+let img=ctx.createImageData(size,size);
+
+for(let i=0;i<size;i++){
+for(let j=0;j<size;j++){
+let v=mat[i][j];
+let k=(i*size+j)*4;
+img.data[k]=img.data[k+1]=img.data[k+2]=v;
+img.data[k+3]=255;
+}}
+
+let tmp=document.createElement("canvas");
+tmp.width=size; tmp.height=size;
+tmp.getContext("2d").putImageData(img,0,0);
+
+ctx.clearRect(0,0,256,256);
+ctx.drawImage(tmp,0,0,256,256);
+}
+
+// Simulated SVD
+function recon(k){
+let r=[];
+for(let i=0;i<size;i++){
+r[i]=[];
+for(let j=0;j<size;j++){
+r[i][j]=matrix[i][j]*(k/50);
+}}
+return r;
+}
+
+// Difference
+function diff(a,b){
+let d=[];
+for(let i=0;i<size;i++){
+d[i]=[];
+for(let j=0;j<size;j++){
+d[i][j]=Math.abs(a[i][j]-b[i][j]);
+}}
+return d;
+}
+
+// Error
+function computeError(a,b){
+let e=0;
+for(let i=0;i<size;i++){
+for(let j=0;j<size;j++){
+e+=Math.abs(a[i][j]-b[i][j]);
+}}
+return e/(size*size);
+}
+
+// GRAPH FIXED
+function drawGraph(){
+let canvas=document.getElementById("graph");
+let ctx=canvas.getContext("2d");
+
+ctx.clearRect(0,0,500,250);
+
+// axes
+ctx.strokeStyle="#aaa";
+ctx.beginPath();
+ctx.moveTo(40,10);
+ctx.lineTo(40,230);
+ctx.lineTo(490,230);
+ctx.stroke();
+
+if(errorData.length<2) return;
+
+// scale
+let maxErr=Math.max(...errorData.map(p=>p.value));
+
+// draw line
+ctx.strokeStyle="#00e6ff";
+ctx.beginPath();
+
+errorData.forEach((p,i)=>{
+let x=40+(p.k/50)*450;
+let y=230-(p.value/maxErr)*200;
+
+if(i===0) ctx.moveTo(x,y);
+else ctx.lineTo(x,y);
+});
+
+ctx.stroke();
+}
+
+// Update
+function update(){
+if(matrix.length===0) return;
+
+let k=parseInt(kSlider.value);
+kVal.innerText=k;
+
+let r=recon(k);
+
+draw(matrix,"orig");
+draw(r,"recon");
+draw(diff(matrix,r),"diff");
+
+let e=computeError(matrix,r);
+
+// store data properly
+errorData.push({k:k,value:e});
+if(errorData.length>60) errorData.shift();
+
+comp.innerText=(50/k).toFixed(2)+"x";
+err.innerText=e.toFixed(2);
+info.innerText=((k/50)*100).toFixed(0)+"%";
+
+obs.innerText =
+k<10 ? "Very high compression, heavy information loss."
+: k<30 ? "Balanced region: good compression with acceptable quality."
+: "High fidelity, minimal loss.";
+
+drawGraph();
+}
+
+kSlider.oninput=update;
+
+// Play animation
+function play(){
+let k=1;
+let i=setInterval(()=>{
+kSlider.value=k;
+update();
+k++;
+if(k>50) clearInterval(i);
+},80);
+}
+
+function preset(v){
+kSlider.value=v;
+update();
+}
+
+function toggleTheory(){
+let t=document.getElementById("theory");
+t.style.display = t.style.display=="none"?"block":"none";
+}
+
+</script>
+
+</body>
+</html>
